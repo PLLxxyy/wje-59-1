@@ -1,52 +1,57 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useOSStore } from '@/store/useOSStore'
-import type { FileItem } from '@/types/os'
+import type { RecycleBinItem } from '@/types/os'
 
 interface RecycleBinProps {
   windowId: string
 }
 
-const sampleItems: FileItem[] = [
-  { id: 'deleted-1', name: '旧文档.txt', type: 'file', icon: '📄', size: '2.5 KB', modified: '2024-01-15' },
-  { id: 'deleted-2', name: '临时文件夹', type: 'folder', icon: '📁', modified: '2024-01-14' },
-  { id: 'deleted-3', name: '截图.png', type: 'file', icon: '🖼️', size: '450 KB', modified: '2024-01-13' },
-]
-
 export default function RecycleBin({ windowId }: RecycleBinProps) {
-  const { updateAppState, windows } = useOSStore()
-  const windowState = windows.find(w => w.id === windowId)
-  const appState = windowState?.appState || {}
+  const { recycleBin, restoreFromTrash, deletePermanently, emptyTrash } = useOSStore()
 
-  const [items, setItems] = useState<FileItem[]>(appState.items ?? sampleItems)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [showConfirm, setShowConfirm] = useState(false)
-
-  useEffect(() => {
-    updateAppState(windowId, { items })
-  }, [items, windowId, updateAppState])
+  const [showEmptyConfirm, setShowEmptyConfirm] = useState(false)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
   const handleEmptyRecycleBin = () => {
-    setShowConfirm(true)
+    setShowEmptyConfirm(true)
   }
 
   const confirmEmpty = () => {
-    setItems([])
+    emptyTrash()
     setSelectedId(null)
-    setShowConfirm(false)
+    setShowEmptyConfirm(false)
   }
 
   const cancelEmpty = () => {
-    setShowConfirm(false)
+    setShowEmptyConfirm(false)
   }
 
-  const handleRestore = (item: FileItem) => {
-    setItems(items.filter(i => i.id !== item.id))
+  const handleRestore = (item: RecycleBinItem) => {
+    restoreFromTrash(item.id)
     setSelectedId(null)
   }
 
-  const handleDelete = (item: FileItem) => {
-    setItems(items.filter(i => i.id !== item.id))
-    setSelectedId(null)
+  const handleDelete = (item: RecycleBinItem) => {
+    setSelectedId(item.id)
+    setShowDeleteConfirm(true)
+  }
+
+  const confirmDelete = () => {
+    if (selectedId) {
+      deletePermanently(selectedId)
+      setSelectedId(null)
+    }
+    setShowDeleteConfirm(false)
+  }
+
+  const cancelDelete = () => {
+    setShowDeleteConfirm(false)
+  }
+
+  const getOriginalPathDisplay = (originalPath: string[]): string => {
+    if (originalPath.length === 0) return '我的电脑'
+    return `我的电脑 ▸ ${originalPath.join(' ▸ ')}`
   }
 
   return (
@@ -61,19 +66,19 @@ export default function RecycleBin({ windowId }: RecycleBinProps) {
       </div>
 
       <div className="os-inset bg-[var(--os-buttonFace)] p-1 flex items-center gap-1 flex-wrap">
-        <button className="os-button text-xs" onClick={handleEmptyRecycleBin} disabled={items.length === 0}>
+        <button className="os-button text-xs" onClick={handleEmptyRecycleBin} disabled={recycleBin.length === 0}>
           🗑️ 清空回收站
         </button>
         <button
           className="os-button text-xs"
-          onClick={() => selectedId && handleRestore(items.find(i => i.id === selectedId)!)}
+          onClick={() => selectedId && handleRestore(recycleBin.find(i => i.id === selectedId)!)}
           disabled={!selectedId}
         >
           ↩️ 还原
         </button>
         <button
           className="os-button text-xs"
-          onClick={() => selectedId && handleDelete(items.find(i => i.id === selectedId)!)}
+          onClick={() => selectedId && handleDelete(recycleBin.find(i => i.id === selectedId)!)}
           disabled={!selectedId}
         >
           ✖️ 删除
@@ -88,7 +93,7 @@ export default function RecycleBin({ windowId }: RecycleBinProps) {
       </div>
 
       <div className="flex-1 overflow-auto p-2 bg-white relative">
-        {items.length === 0 ? (
+        {recycleBin.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-[var(--os-buttonShadow)]">
             <span className="text-6xl mb-4 opacity-50">🗑️</span>
             <p className="text-sm">回收站为空</p>
@@ -96,7 +101,7 @@ export default function RecycleBin({ windowId }: RecycleBinProps) {
           </div>
         ) : (
           <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2">
-            {items.map((item) => (
+            {recycleBin.map((item) => (
               <div
                 key={item.id}
                 className={`flex flex-col items-center p-1 cursor-pointer rounded text-center ${
@@ -104,6 +109,7 @@ export default function RecycleBin({ windowId }: RecycleBinProps) {
                 }`}
                 onClick={() => setSelectedId(item.id)}
                 onDoubleClick={() => handleRestore(item)}
+                title={`原位置：${getOriginalPathDisplay(item.originalPath)}`}
               >
                 <span className="text-3xl mb-1">{item.icon}</span>
                 <span className="text-xs break-all leading-tight">{item.name}</span>
@@ -112,7 +118,7 @@ export default function RecycleBin({ windowId }: RecycleBinProps) {
           </div>
         )}
 
-        {showConfirm && (
+        {showEmptyConfirm && (
           <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
             <div className="os-raised-2 bg-[var(--os-windowBg)] p-3 w-72">
               <div className="os-window-title-active px-2 py-1 -m-3 mb-3 font-bold text-xs">
@@ -136,13 +142,41 @@ export default function RecycleBin({ windowId }: RecycleBinProps) {
             </div>
           </div>
         )}
+
+        {showDeleteConfirm && (
+          <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+            <div className="os-raised-2 bg-[var(--os-windowBg)] p-3 w-72">
+              <div className="os-window-title-active px-2 py-1 -m-3 mb-3 font-bold text-xs">
+                确认删除
+              </div>
+              <div className="flex gap-3 mb-4">
+                <span className="text-3xl">⚠️</span>
+                <div className="flex-1">
+                  <p className="text-xs mb-2">确定要永久删除选中的项目吗？</p>
+                  <p className="text-xs text-[var(--os-buttonShadow)]">
+                    文件：{recycleBin.find(i => i.id === selectedId)?.name}
+                  </p>
+                  <p className="text-xs text-[var(--os-buttonShadow)]">此操作无法撤销。</p>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button className="os-button text-xs" onClick={confirmDelete}>
+                  是(Y)
+                </button>
+                <button className="os-button text-xs" onClick={cancelDelete}>
+                  否(N)
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="os-inset bg-[var(--os-buttonFace)] px-2 py-1 flex gap-8 text-xs text-[var(--os-buttonText)]">
-        <span>{items.length} 个对象</span>
+        <span>{recycleBin.length} 个对象</span>
         {selectedId && (
           <span>
-            选定：{items.find(i => i.id === selectedId)?.name}
+            选定：{recycleBin.find(i => i.id === selectedId)?.name}
           </span>
         )}
       </div>

@@ -6,52 +6,6 @@ interface MyComputerProps {
   windowId: string
 }
 
-const fileSystem: FileItem[] = [
-  {
-    id: 'c-drive',
-    name: '本地磁盘 (C:)',
-    type: 'folder',
-    icon: '💾',
-    children: [
-      { id: 'program-files', name: 'Program Files', type: 'folder', icon: '📁', children: [] },
-      { id: 'windows', name: 'Windows', type: 'folder', icon: '📁', children: [] },
-      { id: 'users', name: 'Users', type: 'folder', icon: '📁', children: [] },
-      { id: 'readme', name: 'README.txt', type: 'file', icon: '📄', size: '1.2 KB', modified: '2024-01-01' },
-    ],
-  },
-  {
-    id: 'd-drive',
-    name: '数据 (D:)',
-    type: 'folder',
-    icon: '💿',
-    children: [
-      { id: 'docs', name: '我的文档', type: 'folder', icon: '📁', children: [] },
-      { id: 'games', name: '游戏', type: 'folder', icon: '🎮', children: [] },
-      { id: 'music', name: '音乐', type: 'folder', icon: '🎵', children: [] },
-    ],
-  },
-  {
-    id: 'my-documents',
-    name: '我的文档',
-    type: 'folder',
-    icon: '📁',
-    children: [
-      { id: 'photos', name: '图片收藏', type: 'folder', icon: '🖼️', children: [] },
-      { id: 'videos', name: '我的视频', type: 'folder', icon: '🎬', children: [] },
-      { id: 'downloads', name: '下载', type: 'folder', icon: '⬇️', children: [] },
-    ],
-  },
-  {
-    id: 'shared',
-    name: '共享文件夹',
-    type: 'folder',
-    icon: '📂',
-    children: [
-      { id: 'public', name: '公共文档', type: 'folder', icon: '📁', children: [] },
-    ],
-  },
-]
-
 function findItemByPath(items: FileItem[], path: string[]): FileItem[] | null {
   if (path.length === 0) return items
   let current: FileItem[] | undefined = items
@@ -63,7 +17,7 @@ function findItemByPath(items: FileItem[], path: string[]): FileItem[] | null {
   return current
 }
 
-function getBreadcrumbNames(path: string[]): string[] {
+function getBreadcrumbNames(fileSystem: FileItem[], path: string[]): string[] {
   const names: string[] = ['我的电脑']
   let current = fileSystem
   for (const segment of path) {
@@ -77,12 +31,13 @@ function getBreadcrumbNames(path: string[]): string[] {
 }
 
 export default function MyComputer({ windowId }: MyComputerProps) {
-  const { updateAppState, windows } = useOSStore()
+  const { updateAppState, windows, fileSystem, moveToTrash, setContextMenu } = useOSStore()
   const windowState = windows.find(w => w.id === windowId)
   const appState = windowState?.appState || {}
 
   const [currentPath, setCurrentPath] = useState<string[]>(appState.currentPath || [])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [showConfirm, setShowConfirm] = useState(false)
 
   useEffect(() => {
     updateAppState(windowId, { currentPath })
@@ -90,9 +45,9 @@ export default function MyComputer({ windowId }: MyComputerProps) {
 
   const currentItems = useMemo(() => {
     return findItemByPath(fileSystem, currentPath) || []
-  }, [currentPath])
+  }, [fileSystem, currentPath])
 
-  const breadcrumbNames = getBreadcrumbNames(currentPath)
+  const breadcrumbNames = getBreadcrumbNames(fileSystem, currentPath)
 
   const handleDoubleClick = (item: FileItem) => {
     if (item.type === 'folder') {
@@ -110,6 +65,41 @@ export default function MyComputer({ windowId }: MyComputerProps) {
 
   const handleUp = () => {
     handleBack()
+  }
+
+  const handleContextMenu = (e: React.MouseEvent, item: FileItem) => {
+    e.preventDefault()
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: '打开', icon: '📂', onClick: () => handleDoubleClick(item) },
+        { label: '删除', icon: '🗑️', onClick: () => confirmDelete(item.id) },
+      ],
+    })
+  }
+
+  const handleDeleteSelected = () => {
+    if (selectedId) {
+      confirmDelete(selectedId)
+    }
+  }
+
+  const confirmDelete = (itemId: string) => {
+    setSelectedId(itemId)
+    setShowConfirm(true)
+  }
+
+  const handleConfirmDelete = () => {
+    if (selectedId) {
+      moveToTrash(selectedId, currentPath)
+      setSelectedId(null)
+    }
+    setShowConfirm(false)
+  }
+
+  const handleCancelDelete = () => {
+    setShowConfirm(false)
   }
 
   return (
@@ -146,6 +136,13 @@ export default function MyComputer({ windowId }: MyComputerProps) {
         </button>
         <button className="os-button text-xs">🔍 搜索</button>
         <button className="os-button text-xs">📁 文件夹</button>
+        <button
+          className="os-button text-xs"
+          onClick={handleDeleteSelected}
+          disabled={!selectedId}
+        >
+          🗑️ 删除
+        </button>
       </div>
 
       <div className="os-inset bg-white px-2 py-1 flex items-center gap-1 text-xs">
@@ -155,7 +152,7 @@ export default function MyComputer({ windowId }: MyComputerProps) {
         </span>
       </div>
 
-      <div className="flex-1 overflow-auto p-2 bg-white">
+      <div className="flex-1 overflow-auto p-2 bg-white relative">
         <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2">
           {currentItems.map((item) => (
             <div
@@ -165,12 +162,40 @@ export default function MyComputer({ windowId }: MyComputerProps) {
               }`}
               onClick={() => setSelectedId(item.id)}
               onDoubleClick={() => handleDoubleClick(item)}
+              onContextMenu={(e) => handleContextMenu(e, item)}
             >
               <span className="text-3xl mb-1">{item.icon}</span>
               <span className="text-xs break-all leading-tight">{item.name}</span>
             </div>
           ))}
         </div>
+
+        {showConfirm && (
+          <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+            <div className="os-raised-2 bg-[var(--os-windowBg)] p-3 w-72">
+              <div className="os-window-title-active px-2 py-1 -m-3 mb-3 font-bold text-xs">
+                确认删除
+              </div>
+              <div className="flex gap-3 mb-4">
+                <span className="text-3xl">⚠️</span>
+                <div className="flex-1">
+                  <p className="text-xs mb-2">确定要将选中的项放入回收站吗？</p>
+                  <p className="text-xs text-[var(--os-buttonShadow)]">
+                    文件：{currentItems.find(i => i.id === selectedId)?.name}
+                  </p>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button className="os-button text-xs" onClick={handleConfirmDelete}>
+                  是(Y)
+                </button>
+                <button className="os-button text-xs" onClick={handleCancelDelete}>
+                  否(N)
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="os-inset bg-[var(--os-buttonFace)] px-2 py-1 flex gap-8 text-xs text-[var(--os-buttonText)]">

@@ -51,6 +51,11 @@ export interface FileItem {
   children?: FileItem[];
 }
 
+export interface RecycleBinItem extends FileItem {
+  originalPath: string[];
+  deletedAt: number;
+}
+
 export interface ThemeColors {
   desktopBg: string;
   desktopBgPattern?: string;
@@ -107,6 +112,8 @@ export interface OSState {
   theme: string;
   desktopIcons: DesktopIcon[];
   notepadDocs: NotepadDoc[];
+  fileSystem: FileItem[];
+  recycleBin: RecycleBinItem[];
   showStartMenu: boolean;
   contextMenu: ContextMenuState | null;
   selectedIconId: string | null;

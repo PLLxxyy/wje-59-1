@@ -6,6 +6,8 @@ import type {
   BootPhase,
   NotepadDoc,
   ContextMenuState,
+  FileItem,
+  RecycleBinItem,
 } from '../types/os';
 import { defaultThemeId, getThemeById, applyTheme } from '../themes';
 import { generateId } from '../utils/id';
@@ -21,6 +23,52 @@ const defaultDesktopIcons = [
   { id: 'icon-minesweeper', appId: 'minesweeper' as AppId, label: '扫雷', icon: '💣', x: 20, y: 470 },
 ];
 
+const defaultFileSystem: FileItem[] = [
+  {
+    id: 'c-drive',
+    name: '本地磁盘 (C:)',
+    type: 'folder',
+    icon: '💾',
+    children: [
+      { id: 'program-files', name: 'Program Files', type: 'folder', icon: '📁', children: [] },
+      { id: 'windows', name: 'Windows', type: 'folder', icon: '📁', children: [] },
+      { id: 'users', name: 'Users', type: 'folder', icon: '📁', children: [] },
+      { id: 'readme', name: 'README.txt', type: 'file', icon: '📄', size: '1.2 KB', modified: '2024-01-01' },
+    ],
+  },
+  {
+    id: 'd-drive',
+    name: '数据 (D:)',
+    type: 'folder',
+    icon: '💿',
+    children: [
+      { id: 'docs', name: '我的文档', type: 'folder', icon: '📁', children: [] },
+      { id: 'games', name: '游戏', type: 'folder', icon: '🎮', children: [] },
+      { id: 'music', name: '音乐', type: 'folder', icon: '🎵', children: [] },
+    ],
+  },
+  {
+    id: 'my-documents',
+    name: '我的文档',
+    type: 'folder',
+    icon: '📁',
+    children: [
+      { id: 'photos', name: '图片收藏', type: 'folder', icon: '🖼️', children: [] },
+      { id: 'videos', name: '我的视频', type: 'folder', icon: '🎬', children: [] },
+      { id: 'downloads', name: '下载', type: 'folder', icon: '⬇️', children: [] },
+    ],
+  },
+  {
+    id: 'shared',
+    name: '共享文件夹',
+    type: 'folder',
+    icon: '📂',
+    children: [
+      { id: 'public', name: '公共文档', type: 'folder', icon: '📁', children: [] },
+    ],
+  },
+];
+
 const getInitialState = (): OSState => ({
   bootPhase: 'bios',
   bootProgress: 0,
@@ -30,6 +78,8 @@ const getInitialState = (): OSState => ({
   theme: defaultThemeId,
   desktopIcons: defaultDesktopIcons,
   notepadDocs: [],
+  fileSystem: defaultFileSystem,
+  recycleBin: [],
   showStartMenu: false,
   contextMenu: null,
   selectedIconId: null,
@@ -77,6 +127,10 @@ interface OSActions {
   setSelectedIconId: (id: string | null) => void;
   saveNotepadDoc: (doc: NotepadDoc) => void;
   deleteNotepadDoc: (docId: string) => void;
+  moveToTrash: (itemId: string, currentPath: string[]) => void;
+  restoreFromTrash: (itemId: string) => void;
+  deletePermanently: (itemId: string) => void;
+  emptyTrash: () => void;
   resetOS: () => void;
 }
 
@@ -365,6 +419,113 @@ export const useOSStore = create<OSStore>((set, get) => {
       set({
         notepadDocs: state.notepadDocs.filter((d) => d.id !== docId),
       });
+    },
+
+    moveToTrash: (itemId, currentPath) => {
+      const state = get();
+      const { fileSystem, recycleBin } = state;
+
+      const findAndRemoveItem = (
+        items: FileItem[],
+        path: string[],
+        targetId: string
+      ): { newItems: FileItem[]; removed: FileItem | null } => {
+        if (path.length === 0) {
+          const item = items.find((i) => i.id === targetId);
+          if (item) {
+            return {
+              newItems: items.filter((i) => i.id !== targetId),
+              removed: item,
+            };
+          }
+          return { newItems: items, removed: null };
+        }
+
+        const [currentSegment, ...restPath] = path;
+        const currentItem = items.find((i) => i.id === currentSegment);
+        if (!currentItem?.children) {
+          return { newItems: items, removed: null };
+        }
+
+        const { newItems: newChildren, removed } = findAndRemoveItem(
+          currentItem.children,
+          restPath,
+          targetId
+        );
+
+        if (!removed) {
+          return { newItems: items, removed: null };
+        }
+
+        return {
+          newItems: items.map((i) =>
+            i.id === currentSegment ? { ...i, children: newChildren } : i
+          ),
+          removed,
+        };
+      };
+
+      const { newItems, removed } = findAndRemoveItem(fileSystem, currentPath, itemId);
+      if (!removed) return;
+
+      const recycleItem: RecycleBinItem = {
+        ...removed,
+        originalPath: currentPath,
+        deletedAt: Date.now(),
+      };
+
+      set({
+        fileSystem: newItems,
+        recycleBin: [...recycleBin, recycleItem],
+      });
+    },
+
+    restoreFromTrash: (itemId) => {
+      const state = get();
+      const { fileSystem, recycleBin } = state;
+
+      const item = recycleBin.find((i) => i.id === itemId);
+      if (!item) return;
+
+      const { originalPath, ...fileItem } = item;
+
+      const addItemToPath = (
+        items: FileItem[],
+        path: string[],
+        newItem: FileItem
+      ): FileItem[] => {
+        if (path.length === 0) {
+          return [...items, newItem];
+        }
+
+        const [currentSegment, ...restPath] = path;
+        return items.map((i) => {
+          if (i.id !== currentSegment || !i.children) return i;
+          return {
+            ...i,
+            children: addItemToPath(i.children, restPath, newItem),
+          };
+        });
+      };
+
+      const newFileSystem = addItemToPath(fileSystem, originalPath, fileItem);
+      const newRecycleBin = recycleBin.filter((i) => i.id !== itemId);
+
+      set({
+        fileSystem: newFileSystem,
+        recycleBin: newRecycleBin,
+      });
+    },
+
+    deletePermanently: (itemId) => {
+      const state = get();
+      set({
+        recycleBin: state.recycleBin.filter((i) => i.id !== itemId),
+      });
+    },
+
+    emptyTrash: () => {
+      set({ recycleBin: [] });
     },
 
     resetOS: () => {
